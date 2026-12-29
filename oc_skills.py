@@ -635,6 +635,10 @@ def main():
 
 
 if __name__ == "__main__":
+    if WINDOWS:
+        # Redirected output otherwise uses the system ANSI code page.
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
     try:
         main()
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
