@@ -70,6 +70,23 @@ CUSTOM = {}
 CATALOG = MATT | DESIGN
 GROUPS = {"matt": MATT, "design": DESIGN, "custom": CUSTOM, "all": CATALOG}
 
+INTERVIEW = "grill-with-docs"
+CORE = ("tdd", "diagnosing-bugs")
+DEV = (INTERVIEW, "codebase-design", *CORE, "code-review")
+PRESETS = {
+    "core": ("Небольшие задачи и исправления", CORE),
+    "dev": ("Разработка по этапам в репозитории", DEV),
+    "web": ("Веб-приложения и проверка интерфейса",
+            (*DEV, "prototype", "frontend-design", "web-design-guidelines")),
+}
+
+
+def show_presets():
+    for name, (description, skills) in PRESETS.items():
+        print(f"{name} ({len(skills)}) — {description}\n  {', '.join(skills)}")
+    print("oc-skills preset ИМЯ заменяет все локальные подключения oc-skills в проекте.")
+    print("В dev и web агент может выбрать grill-with-docs для ведения глоссария и записи решений.")
+
 
 def load_custom():
     for entry in sorted((REPO / "skills").glob("*/SKILL.md")):
@@ -100,6 +117,13 @@ def global_links(names):
 def original(name):
     group = "matt" if name in MATT else "design" if name in DESIGN else "custom"
     return CURRENT / group / name
+
+
+def project_skill(name):
+    # Only presets and their exported profiles opt into the project interview.
+    if name == INTERVIEW:
+        return REPO / "presets" / name
+    return original(name)
 
 
 def junction(path):
@@ -271,7 +295,8 @@ def install(repos):
         for path, _ in global_links(sorted(old_names - CATALOG.keys())):
             if present(path):
                 unregister(path)
-    print(f"Установлено: {len(CATALOG)}. Поддерживают автовызов: {len(info['auto'])}.")
+    print(f"Установлено: {len(CATALOG)}. Автоподбор: {len(info['auto'])} оригинальных скиллов"
+          " и проектная версия grill-with-docs в dev и web.")
     print("При необходимости обновите список в OpenCode командой /reload.")
 
 
@@ -330,7 +355,7 @@ def active(root):
     folder = root / LOCAL
     if not folder.is_dir():
         return set()
-    return {p.name for p in folder.iterdir() if p.name != ".gitignore" and owned(p, original(p.name))}
+    return {p.name for p in folder.iterdir() if p.name != ".gitignore" and owned(p, project_skill(p.name))}
 
 
 def inherited(root):
@@ -349,37 +374,71 @@ def selection(items):
     return names
 
 
-def change(root, action, requested, auto):
-    validate(root)
-    folder = root / LOCAL
-    before = active(root)
-    if action == "enable":
-        missing = requested & auto - before
-        for name in sorted(missing):
-            link = folder / name
-            other = folder.parent / name
-            if (present(link) or present(other)
-                    or (folder.parent / f"{name}.md").exists()):
-                raise ValueError(f"В проекте уже есть собственный скилл {name}. Изменения отменены.")
-            if not (original(name) / "SKILL.md").is_file():
-                raise ValueError(f"Отсутствует {name}. См. oc-skills doctor.")
+def check_selection(folder, names, before):
+    for name in sorted(names):
+        if ((name not in before and present(folder / name)) or present(folder.parent / name)
+                or present(folder.parent / f"{name}.md")):
+            raise ValueError(f"В проекте уже есть собственный скилл {name}. Изменения отменены.")
+        if not (project_skill(name) / "SKILL.md").is_file():
+            raise ValueError(f"Отсутствует {name}. См. oc-skills doctor.")
+    if INTERVIEW in names:
+        for helper in ("grilling", "domain-modeling"):
+            path = CONFIG / "skills" / helper
+            if not owned(path, CURRENT / "manual" / helper) or not (path / "SKILL.md").is_file():
+                raise ValueError(f"Для {INTERVIEW} нужен {helper}. См. oc-skills doctor.")
+
+
+def apply_links(folder, missing, remove):
+    """Add first and roll back a failed switch to the previous selection."""
+    marker = folder / ".gitignore"
+    added, removed = [], []
+    try:
         if missing and not folder.exists():
             folder.mkdir(parents=True)
-            (folder / ".gitignore").write_text(IGNORE, encoding="utf-8")
+            marker.write_text(IGNORE, encoding="utf-8")
         for name in sorted(missing):
-            register(folder / name, original(name))
-        print(f"Подключено: {len(missing)}.")
-        if requested - auto:
-            print("Только ручной вызов по правилам автора: " + ", ".join(sorted(requested - auto)))
-    else:
-        remove = requested & before
+            register(folder / name, project_skill(name))
+            added.append(name)
         for name in sorted(remove):
             unregister(folder / name)
-        marker = folder / ".gitignore"
+            removed.append(name)
+    except (OSError, subprocess.SubprocessError):
+        for name in removed:
+            register(folder / name, project_skill(name))
+        for name in added:
+            unregister(folder / name)
+        raise
+    finally:
         if folder.exists() and list(folder.iterdir()) == [marker]:
             marker.unlink()
             folder.rmdir()
+
+
+def change(root, action, requested, auto):
+    validate(root)
+    before = active(root)
+    if action == "enable":
+        desired = before | (requested & auto)
+    elif action == "disable":
+        desired = before - requested
+    else:  # preset replaces the local selection; import extends it.
+        unavailable = requested - auto - {INTERVIEW}
+        if unavailable:
+            raise ValueError("Недоступны для автоподбора: " + ", ".join(sorted(unavailable)))
+        desired = requested if action == "preset" else before | requested
+
+    missing, remove = desired - before, before - desired
+    check_selection(root / LOCAL, desired if action == "preset" else missing, before)
+    apply_links(root / LOCAL, missing, remove)
+    if action != "disable":
+        print(f"Подключено: {len(missing)}.")
+    if action in ("disable", "preset"):
         print(f"Отключено: {len(remove)}.")
+    if action == "enable" and requested - auto - before:
+        skipped = requested - auto - before
+        print("Пропущены (ручной вызов у автора): " + ", ".join(sorted(skipped)))
+        if INTERVIEW in skipped:
+            print("Проектная версия grill-with-docs входит в пресеты dev и web.")
     status(root, auto)
 
 
@@ -391,18 +450,23 @@ def color(text, code):
 
 def status(root, auto, detailed=False):
     here, parents = active(root), inherited(root)
+    auto = auto | {INTERVIEW}
     enabled = (here | parents) & auto
     print(f"Проект: {root}")
+    preset = next((name for name, (_, skills) in PRESETS.items() if here == set(skills)), None)
+    print("Локальный пресет: " + (preset or ("свой набор" if here else "нет")))
     if detailed:
         for group in ("design", "matt", "custom"):
             if not GROUPS[group]:
                 continue
             print(color(f"\n{group} ({len(GROUPS[group])})", 1))
             for name, description in GROUPS[group].items():
-                if name not in auto:
-                    state = color("◇ вручную", 33)
-                elif name in enabled:
+                if name in enabled:
                     state = color("● вкл.   ", 32)
+                elif name == INTERVIEW:
+                    state = color("◇ dev/web", 33)
+                elif name not in auto:
+                    state = color("◇ вручную", 33)
                 else:
                     state = color("○ выкл.  ", 90)
                 print(f"  {state}  /{name:<30} {description}")
@@ -413,6 +477,8 @@ def status(root, auto, detailed=False):
         print("Устаревшие подключения (очистить: oc-skills disable all): " + ", ".join(sorted(here - auto)))
     if parents:
         print("Из родительских папок: " + ", ".join(sorted(parents)))
+    if INTERVIEW in enabled:
+        print("grill-with-docs: проектная версия, может обновлять GLOSSARY.md и фиксировать решения в ADR.")
     print(f"Автоподбор: {len(enabled)}/{len(auto)}. Вручную: {len(CATALOG)}. Список: oc-skills list")
 
 
@@ -425,10 +491,12 @@ def doctor(root, info):
         raise ValueError("Содержимое набора изменилось с момента установки.")
     if present(root / LOCAL):
         validate(root)
+        available = set(info["auto"]) | {INTERVIEW}
         for link in (root / LOCAL).iterdir():
             if link.name == ".gitignore":
                 continue
-            if link.name not in info["auto"] or not owned(link, original(link.name)) or not link.exists():
+            if (link.name not in available
+                    or not owned(link, project_skill(link.name)) or not (link / "SKILL.md").is_file()):
                 raise ValueError(f"Неизвестный файл или повреждённая ссылка: {link}")
     print(color(f"Исправны: {len(CATALOG)} скиллов, {len(CATALOG)} команд и файлы набора.", 32))
     for repo, commit in info["commits"].items():
@@ -440,6 +508,8 @@ HELP = """Управление скиллами OpenCode
 
   oc-skills list                     Все скиллы и описания
   oc-skills status                   Что подключено к текущему проекту
+  oc-skills presets                  Состав пресетов core, dev, web
+  oc-skills preset dev               Заменить локальный набор пресетом dev
   oc-skills enable design            Подключить набор для дизайна
   oc-skills enable matt              Подключить скиллы Мэтта с автовызовом
   oc-skills enable tdd code-review   Подключить отдельные скиллы
@@ -453,6 +523,8 @@ HELP = """Управление скиллами OpenCode
   oc-skills doctor                   Проверить файлы и ссылки
 
 Наборы: matt, design, custom, all. Можно перечислить несколько через пробел.
+Пресет заменяет локальные подключения oc-skills, включая свои скиллы.
+В dev и web доступен автоподбор проектной версии grill-with-docs.
 По умолчанию используется корень Git или текущая папка. Явное указание:
   oc-skills --project ~/Work/site enable design
 Настройки действуют и во вложенных папках. В OpenCode можно всегда
@@ -465,14 +537,19 @@ def main():
     parser = argparse.ArgumentParser(usage="oc-skills [--project ПУТЬ] КОМАНДА [СКИЛЛЫ…]",
                                      description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-p", "--project", metavar="ПУТЬ", help="точная папка проекта")
-    parser.add_argument("action", nargs="?", choices=["list", "status", "enable", "disable", "run",
-                                                      "doctor", "install", "update", "export", "import", "help"])
+    parser.add_argument("action", nargs="?", choices=[
+        "list", "status", "presets", "preset", "enable", "disable", "run",
+        "doctor", "install", "update", "export", "import", "help",
+    ])
     parser.add_argument("items", nargs="*")
     args = parser.parse_intermixed_args()
     if not args.action or args.action == "help":
         print(HELP)
         return
-    if args.action in ("export", "import"):
+    if args.action == "preset":
+        if len(args.items) != 1 or args.items[0] not in PRESETS:
+            raise ValueError("Укажите один пресет: " + ", ".join(PRESETS) + ". См. oc-skills presets.")
+    elif args.action in ("export", "import"):
         if len(args.items) != 1:
             raise ValueError("Укажите путь к JSON-файлу.")
     elif args.action in ("enable", "disable", "run"):
@@ -480,6 +557,9 @@ def main():
             raise ValueError("Укажите имя скилла или набора. См. oc-skills list.")
     elif args.items:
         raise ValueError(f"Лишние аргументы: {' '.join(args.items)}")
+    if args.action == "presets":
+        show_presets()
+        return
     load_custom()
     if args.action in ("install", "update"):
         update(locked=args.action == "install")
@@ -501,20 +581,22 @@ def main():
         result = subprocess.run([executable, "--prompt", prompt(name, " ".join(words))],
                                 cwd=root if args.project else None)
         sys.exit(result.returncode)
+    elif args.action == "preset":
+        change(root, "preset", set(PRESETS[args.items[0]][1]), auto)
     elif args.action in ("enable", "disable"):
         names = selection(args.items)
         if args.action == "disable" and "all" in args.items:
             names.update(active(root))
         change(root, args.action, names, auto)
     elif args.action == "export":
-        names = sorted(active(root) & auto)
+        names = sorted(active(root) & (auto | {INTERVIEW}))
         Path(args.items[0]).write_text(json.dumps({"skills": names}, indent=2) + "\n", encoding="utf-8")
     elif args.action == "import":
         profile = json.loads(Path(args.items[0]).read_text(encoding="utf-8"))
         if (not isinstance(profile, dict) or not isinstance(profile.get("skills"), list)
-                or any(not isinstance(name, str) or name not in auto for name in profile["skills"])):
+                or any(not isinstance(name, str) for name in profile["skills"])):
             raise ValueError("Профиль должен содержать список установленных скиллов с автовызовом.")
-        change(root, "enable", set(profile["skills"]), auto)
+        change(root, "import", set(profile["skills"]), auto)
     elif args.action == "doctor":
         doctor(root, info)
     else:
