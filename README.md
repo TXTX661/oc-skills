@@ -1,38 +1,62 @@
 # oc-skills
 
-Менеджер скиллов для [OpenCode v2](https://opencode.ai/docs/). Устанавливает скиллы Мэтта Покока и три скилла для дизайна: `frontend-design`, `ui-ux-pro-max` и `web-design-guidelines`.
+Менеджер скиллов для [OpenCode v2](https://opencode.ai/docs/). Устанавливает скиллы один раз: вручную их можно вызывать везде, а автоподбор включается отдельно для каждого проекта.
 
 ## Установка
 
-Нужны Git и Python 3.12+. Храни клон в постоянной папке.
+Нужны OpenCode v2, Git и Python 3.12+. Держите клон в постоянной папке: команда `oc-skills` запускается из него.
 
+**Linux / WSL**
 ```bash
 git clone https://github.com/TXTX661/oc-skills.git
 cd oc-skills
 bash install.sh
 ```
 
-На **Windows 11** после клонирования запусти `.\install.ps1` в PowerShell на локальном диске NTFS. Для OpenCode Desktop используй команды `/имя-скилла` в чате. Установщик для Windows подготовлен; работа в нативном Desktop ещё не проверена. В WSL используй Linux-инструкцию для OpenCode, работающего внутри WSL.
+**Windows 11:** после клонирования запустите `.\install.ps1` в PowerShell на локальном диске NTFS. Нативная интеграция с OpenCode Desktop пока не проверена. Если OpenCode работает внутри WSL, используйте инструкцию для Linux.
 
 ## Использование
 
+### Вызвать скилл вручную
+
+Введите в чате OpenCode `/имя-скилла` и задачу, например:
+
 ```text
-oc-skills list                   список скиллов
-oc-skills status                 что включено в проекте
-oc-skills enable design          включить набор для дизайна
-oc-skills enable matt            включить набор Мэтта
-oc-skills enable tdd code-review  включить отдельные скиллы
-oc-skills disable design         отключить набор (all — все)
-oc-skills update                 получить свежие версии скиллов
-oc-skills doctor                 проверить установку
+/frontend-design Сделай первый экран лендинга
 ```
 
-Запускай `enable` и `disable` из проекта или укажи `--project ПУТЬ`. Без подключения все скиллы доступны вручную: например, `/frontend-design Сделай первый экран`. Некоторые скиллы Мэтта автор оставил только для ручного вызова. Для настройки трекера и документации в проекте есть `/setup-matt-pocock-skills`.
+Для ручного вызова `enable` не нужен. Из терминала с установленным OpenCode CLI можно запустить `oc-skills run frontend-design "Сделай первый экран лендинга"`.
+
+### Включить или отключить автоподбор в проекте
+
+В терминале перейдите в папку проекта. После `enable` или `disable` укажите **имя скилла**, **название набора** или несколько имён через пробел. `enable` позволяет агенту самому выбирать эти скиллы, когда они подходят к задаче. `disable` убирает их из автоподбора; ручные `/команды` остаются.
+
+```bash
+cd ~/Work/my-project
+oc-skills enable design tdd         # Набор для дизайна + скилл TDD
+oc-skills disable ui-ux-pro-max      # Отключить только один скилл из design
+oc-skills disable design            # Отключить оставшиеся скиллы design; tdd останется
+oc-skills status                    # Посмотреть, что включено
+oc-skills disable all               # Снять все локальные подключения oc-skills
+```
+
+Доступные наборы:
+
+- `design` — `frontend-design`, `ui-ux-pro-max`, `web-design-guidelines`.
+- `matt` — скиллы Мэтта Покока. Скиллы, которые автор оставил только для ручного вызова, не включаются автоматически.
+- `custom` — ваши скиллы из `skills/`.
+- `all` — все наборы.
+
+`oc-skills list` показывает имена скиллов и их статус. Для раздельного управления проектами запускайте команды в корне нужного репозитория или укажите путь: `oc-skills --project "/путь/к/проекту" enable design`. Вложенные папки наследуют настройки: отключайте унаследованные скиллы в той папке, где они были включены.
 
 ## Свои скиллы и синхронизация
 
-- Добавь `skills/<имя>/SKILL.md` с полями `name` и `description` и положи рядом нужные файлы. Пример формата — в [доках OpenCode](https://opencode.ai/docs/skills/). Запусти `oc-skills install`, затем при желании `oc-skills enable custom` в проекте. Для личных скиллов используй закрытый форк или отдельный приватный клон-репозиторий.
-- Сохраняй изменения в Git (`git add`, `git commit`, `git push`). На другом устройстве сделай `git pull` в клоне менеджера, затем `oc-skills install`. Эта команда использует версии из `sources.lock.json`, одинаковые на всех устройствах.
-- Чтобы перенести настройки конкретного проекта, сохрани `oc-skills export skills-profile.json` и перенеси этот файл через Git или другим способом. В том же проекте на другом устройстве выполни `oc-skills import skills-profile.json`. Файл содержит только имена включённых скиллов.
+1. Добавьте `skills/<имя>/SKILL.md` с полями `name` и `description` ([формат OpenCode](https://opencode.ai/docs/skills/)). Положите вспомогательные файлы рядом и запустите `oc-skills install`. Для скиллов, которые не хотите публиковать, используйте отдельный приватный репозиторий.
+2. Сохраните изменения в Git и отправьте их через `git push`. На другом устройстве выполните `git pull` в клоне менеджера, затем `oc-skills install`: он использует зафиксированные в `sources.lock.json` версии.
+3. Чтобы перенести подключения проекта, выполните в нём `oc-skills export skills-profile.json`. Перенесите файл на другое устройство и запустите там `oc-skills import skills-profile.json` из папки проекта. Импорт добавляет скиллы из списка к уже включённым.
 
-Код менеджера — MIT. Скиллы скачиваются из [mattpocock/skills](https://github.com/mattpocock/skills), [anthropics/skills](https://github.com/anthropics/skills), [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) и [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) и сохраняют условия своих авторов.
+`oc-skills update` загружает свежие версии скиллов без изменения файла фиксации. `oc-skills doctor` проверяет установку и ссылки.
+
+## Лицензия
+
+Менеджер — [MIT](LICENSE). Скиллы загружаются из оригинальных репозиториев: [Matt Pocock](https://github.com/mattpocock/skills), [Anthropic](https://github.com/anthropics/skills), [Vercel](https://github.com/vercel-labs/agent-skills) и [Next Level Builder](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill). Для них действуют условия авторов.
