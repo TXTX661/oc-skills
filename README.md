@@ -6,7 +6,7 @@
 
 ### Windows 11 · OpenCode Desktop
 
-1. Установите [OpenCode Desktop v2](https://opencode.ai/download) и [скачайте ZIP с oc-skills](https://github.com/TXTX661/oc-skills/archive/refs/heads/main.zip).
+1. Если у вас ещё нет OpenCode Desktop v2, установите его для [Windows x64](https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-win-x64.exe) или [ARM64](https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-win-arm64.exe). **[Скачать ZIP с oc-skills](https://github.com/TXTX661/oc-skills/archive/refs/heads/main.zip)**.
 2. В Проводнике нажмите **«Извлечь всё»**, откройте папку `oc-skills-main` и дважды щёлкните **`install.cmd`**. Нужны интернет и локальный диск NTFS. Запускайте от обычного пользователя.
 3. После установки нажмите `2` для `dev` и выберите корневую папку проекта. Другие варианты: `1` — `core`, `3` — `web`, **Enter** — только ручные команды. Выбор пресета заменит локальный набор oc-skills в выбранной папке.
 4. Откройте эту же папку в приложении. Введите `/tdd` в чате, чтобы проверить доступность команды.

@@ -305,7 +305,11 @@ def fetch_archive(repo, ref, path):
     with urlopen(f"https://codeload.github.com/{repo}/zip/{ref}", timeout=90) as response:
         with archive.open("xb") as out:
             shutil.copyfileobj(response, out)
-    with zipfile.ZipFile(archive) as z:
+    try:
+        contents = zipfile.ZipFile(archive)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Не удалось прочитать ZIP от GitHub: {repo}") from exc
+    with contents as z:
         commit = z.comment.decode("ascii")
         if not re.fullmatch(r"[0-9a-f]{40}", commit) or ref not in ("HEAD", commit):
             raise ValueError(f"Неверная версия архива {repo}")
@@ -317,7 +321,7 @@ def fetch_archive(repo, ref, path):
             if entry.is_dir() or not (name == "LICENSE" or name.startswith(("skills/", ".claude/skills/"))):
                 continue
             if (stat.S_ISLNK(entry.external_attr >> 16) or "\\" in name or ":" in name
-                    or any(part in ("", ".", "..") for part in name.split("/"))):
+                    or any(not part or part.endswith((" ", ".")) for part in name.split("/"))):
                 raise ValueError(f"Недопустимый путь в архиве {repo}: {name}")
             dest = path / name
             if not dest.resolve().is_relative_to(path.resolve()):

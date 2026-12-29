@@ -20,8 +20,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Extract a source ZIP to a path with spaces
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'source.zip'
+          git -c core.autocrlf=false archive --format=zip -o $zip HEAD
+          Expand-Archive $zip "$env:RUNNER_TEMP\oc skills"
       - name: Install twice with Windows PowerShell and private Python
         shell: cmd
+        working-directory: ${{ runner.temp }}\oc skills
         run: |
           call install.cmd --no-prompt
           if errorlevel 1 exit /b 1
@@ -45,6 +52,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot apply web' }
           oc-skills doctor
           if ($LASTEXITCODE) { throw 'Verification failed' }
+          # The launcher and the preset must work after deleting the extracted ZIP folder.
+          Remove-Item -LiteralPath "$env:RUNNER_TEMP\oc skills" -Recurse -Force
+          oc-skills status
+          if ($LASTEXITCODE) { throw 'Launcher depends on the extracted sources' }
           "OC_PROJECT=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Verify discovery through the OpenCode v2 Windows API
         shell: pwsh
