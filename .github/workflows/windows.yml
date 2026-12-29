@@ -1,0 +1,78 @@
+name: Windows
+on:
+  push:
+    paths:
+      - "*.py"
+      - "install.*"
+      - "presets/**"
+      - "sources.lock.json"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install twice with Windows PowerShell and private Python
+        shell: cmd
+        run: |
+          call install.cmd --no-prompt
+          if errorlevel 1 exit /b 1
+          call install.cmd --no-prompt
+          if errorlevel 1 exit /b 1
+      - name: Test links, rollback and launcher
+        shell: powershell
+        run: |
+          $python = (Get-ChildItem "$env:LOCALAPPDATA\oc-skills\python-*\python.exe").FullName
+          & $python -m unittest discover -s . -v
+          if ($LASTEXITCODE) { throw 'Unit tests failed' }
+          $bin = Join-Path $env:LOCALAPPDATA 'oc-skills\bin'
+          if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -notcontains $bin) {
+            throw 'Missing user PATH entry'
+          }
+          $env:Path = "$bin;$env:Path"
+          $project = Join-Path $env:RUNNER_TEMP 'test project'
+          New-Item -ItemType Directory -Path $project | Out-Null
+          Set-Location -LiteralPath $project
+          oc-skills preset web
+          if ($LASTEXITCODE) { throw 'Cannot apply web' }
+          oc-skills doctor
+          if ($LASTEXITCODE) { throw 'Verification failed' }
+          "OC_PROJECT=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Verify discovery through the OpenCode v2 Windows API
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'opencode.zip'
+          $url = 'https://github.com/anomalyco/opencode/releases/download/v2.7.0/opencode-windows-x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'f4c6984bf4c2a1992ddaba521ffb6d2010928257b625a73c503f7f793c0dd7fa') {
+            throw 'Unexpected OpenCode archive'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'cli'
+          Expand-Archive $zip $dir
+          $cli = (Get-ChildItem $dir -Recurse -Filter opencode.exe | Select-Object -First 1).FullName
+          $env:OPENCODE_DISABLE_AUTOUPDATE = 'true'
+          $location = "x-opencode-directory:$env:OC_PROJECT"
+          $expected = @('code-review','codebase-design','diagnosing-bugs','frontend-design','grill-with-docs','prototype','tdd','web-design-guidelines')
+          # The API returns an empty list until the location has finished loading.
+          for ($i = 0; $i -lt 15; $i++) {
+            $skills = (& $cli api GET /api/skill --header $location | ConvertFrom-Json).data
+            if ($skills.Count -gt 0) { break }
+            Start-Sleep -Seconds 1
+          }
+          $actual = @($skills | Where-Object { $_.path -like '*oc-skills*' -and $_.autoinvoke -ne $false } | ForEach-Object id)
+          if (Compare-Object $expected $actual) { throw "Unexpected project skills: $actual" }
+          foreach ($id in 'grilling','domain-modeling','implement') {
+            if (!($skills | Where-Object { $_.id -eq $id -and $_.autoinvoke -eq $false })) {
+              throw "Missing manual skill: $id"
+            }
+          }
+          $commands = (& $cli api GET /api/command --header $location | ConvertFrom-Json).data
+          if ($commands.name -notcontains 'tdd') { throw 'Missing /tdd command' }

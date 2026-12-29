@@ -147,12 +147,9 @@ def owned(path, target):
 
 def register(path, target):
     if WINDOWS and target.is_dir():
-        env = os.environ | {"OC_LINK_PARENT": str(path.parent), "OC_LINK_NAME": path.name,
-                            "OC_LINK_TARGET": str(target)}
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                        "$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath $env:OC_LINK_PARENT;"
-                        "New-Item -ItemType Junction -Name $env:OC_LINK_NAME "
-                        "-Target $env:OC_LINK_TARGET | Out-Null"], env=env, check=True)
+        # CPython can create NTFS junctions without launching PowerShell per skill.
+        import _winapi
+        _winapi.CreateJunction(str(target), str(path))
     elif WINDOWS:
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
             tmp.write(target.read_bytes())
@@ -212,15 +209,13 @@ def source(repos, name):
     }[name]
 
 
-def prepare(repos, release):
+def prepare(repos, release, commits):
     """Keep upstream skill files; only the global entry points disable discovery."""
     (release / "commands").mkdir(parents=True)
     (release / "licenses").mkdir()
-    commits, auto = {}, []
-    for key, repo in REPOS.items():
+    auto = []
+    for key in REPOS:
         root = repos / key
-        commits[repo] = subprocess.check_output(
-            ["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
         license_file = root / "LICENSE"
         if license_file.is_file() and not license_file.is_symlink():
             shutil.copyfile(license_file, release / "licenses" / f"{key}.txt")
@@ -256,7 +251,7 @@ def prepare(repos, release):
     return info
 
 
-def install(repos):
+def install(repos, commits):
     old = installed()
     old_names = set(old.get("skills", MATT | DESIGN if old else {}))
     check_links(sorted(old_names | CATALOG.keys()))
@@ -264,7 +259,7 @@ def install(repos):
     with tempfile.TemporaryDirectory(dir=STORE) as work:
         work = Path(work)
         stage = work / "stage"
-        info = prepare(repos, stage)
+        info = prepare(repos, stage, commits)
         if WINDOWS:
             old_dir = work / "previous"
             if CURRENT.exists():
@@ -300,6 +295,39 @@ def install(repos):
     print("При необходимости обновите список в OpenCode командой /reload.")
 
 
+def fetch_archive(repo, ref, path):
+    """Get a GitHub ZIP on Windows, where Desktop users may not have Git."""
+    import stat
+    import zipfile
+    from urllib.request import urlopen
+
+    archive = path.with_suffix(".zip")
+    with urlopen(f"https://codeload.github.com/{repo}/zip/{ref}", timeout=90) as response:
+        with archive.open("xb") as out:
+            shutil.copyfileobj(response, out)
+    with zipfile.ZipFile(archive) as z:
+        commit = z.comment.decode("ascii")
+        if not re.fullmatch(r"[0-9a-f]{40}", commit) or ref not in ("HEAD", commit):
+            raise ValueError(f"Неверная версия архива {repo}")
+        prefix = f"{repo.split('/')[-1]}-{ref}/"
+        for entry in z.infolist():
+            if not entry.filename.startswith(prefix):
+                raise ValueError(f"Неожиданный корень архива {repo}")
+            name = entry.filename[len(prefix):]
+            if entry.is_dir() or not (name == "LICENSE" or name.startswith(("skills/", ".claude/skills/"))):
+                continue
+            if (stat.S_ISLNK(entry.external_attr >> 16) or "\\" in name or ":" in name
+                    or any(part in ("", ".", "..") for part in name.split("/"))):
+                raise ValueError(f"Недопустимый путь в архиве {repo}: {name}")
+            dest = path / name
+            if not dest.resolve().is_relative_to(path.resolve()):
+                raise ValueError(f"Путь вне архива {repo}: {name}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(entry) as src, dest.open("xb") as out:
+                shutil.copyfileobj(src, out)
+    return commit
+
+
 def update(locked=False):
     revisions = json.loads((REPO / "sources.lock.json").read_text(encoding="utf-8")) if locked else {}
     with tempfile.TemporaryDirectory(prefix="oc-skills-") as tmp:
@@ -312,14 +340,17 @@ def update(locked=False):
                     raise ValueError(f"Неверный commit для {REPOS[key]}")
             else:
                 remote_ref = "HEAD"
+            if WINDOWS:
+                return fetch_archive(REPOS[key], remote_ref, path)
             subprocess.run(["git", "init", "-q", path], check=True)
             git = ["git", "-C", path, "-c", "core.autocrlf=false"]
             subprocess.run([*git, "fetch", "-q", "--depth=1", "--no-tags", url, remote_ref],
                            check=True, timeout=180)
             subprocess.run([*git, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+            return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
         with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(fetch, REPOS))
-        install(Path(tmp))
+            commits = dict(zip(REPOS.values(), pool.map(fetch, REPOS)))
+        install(Path(tmp), commits)
 
 
 def project_root(explicit):
