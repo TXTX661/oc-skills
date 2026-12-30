@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/crab-bot.png" width="420" alt="Красный робот-краб oc-skills машет клешнёй">
+  <img src="docs/crab-banner.png" width="100%" alt="oc-skills: бирюзовый заголовок, медузы и крабы Clawd на подводном фоне">
 </p>
 
 <h1 align="center">oc-skills</h1>
