@@ -1,8 +1,6 @@
 @echo off
 setlocal
-set "promptFlag=-ChooseProject"
-if /i "%~1"=="--no-prompt" set "promptFlag="
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0install.ps1" -Quick %promptFlag%
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -Quick
 set "result=%errorlevel%"
-if defined promptFlag pause
+if /i not "%~1"=="--no-prompt" pause
 exit /b %result%

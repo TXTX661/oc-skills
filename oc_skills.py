@@ -71,27 +71,34 @@ CATALOG = MATT | DESIGN
 GROUPS = {"matt": MATT, "design": DESIGN, "custom": CUSTOM, "all": CATALOG}
 
 INTERVIEW = "grill-with-docs"
-CORE = ("tdd", "diagnosing-bugs")
-DEV = (INTERVIEW, "codebase-design", *CORE, "code-review")
+SETUP = "project-setup"
+SETUP_DESCRIPTION = "Подобрать пресет скиллов для проекта по итогам интервью о проекте"
+MINI = ("tdd", "diagnosing-bugs")
+CLI = ("codebase-design", "tdd", "diagnosing-bugs", "code-review")
+APP = (*CLI, "prototype", "frontend-design", "ui-ux-pro-max")
+WEB = (*APP, "web-design-guidelines")
+WEB_LARGE = (*WEB, "research", "domain-modeling", "pr")
 PRESETS = {
-    "core": ("Небольшие задачи и исправления", CORE),
-    "dev": ("Разработка по этапам в репозитории", DEV),
-    "web": ("Веб-приложения и проверка интерфейса",
-            (*DEV, "prototype", "frontend-design", "web-design-guidelines")),
+    "mini": ("Скрипт, бот, мини-утилита или прототип", MINI),
+    "cli": ("CLI, библиотека, бэкенд или API без интерфейса", CLI),
+    "app": ("Портативное или десктопное приложение с окном", APP),
+    "web": ("Сайт или веб-приложение", WEB),
+    "web-large": ("Крупный сайт или веб-продукт", WEB_LARGE),
 }
 
 
 def show_presets():
     for name, (description, skills) in PRESETS.items():
         print(f"{name} ({len(skills)}) — {description}\n  {', '.join(skills)}")
+    print("Подобрать пресет в чате OpenCode: /project-setup в корне проекта.")
     print("oc-skills preset ИМЯ заменяет все локальные подключения oc-skills в проекте.")
-    print("В dev и web агент может выбрать grill-with-docs для ведения глоссария и записи решений.")
 
 
 def load_custom():
     for entry in sorted((REPO / "skills").glob("*/SKILL.md")):
         name = entry.parent.name
-        if name in CATALOG or name in GROUPS or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+        if (name in CATALOG or name in GROUPS or name == SETUP
+                or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)):
             raise ValueError(f"Недопустимое или занятое имя скилла: {name}")
         CUSTOM[name] = f"Свой скилл: {name}"
     CATALOG.update(CUSTOM)
@@ -106,6 +113,11 @@ def prompt(name, task):
 def command(name):
     desc = json.dumps(CATALOG[name], ensure_ascii=False)
     return f"---\ndescription: {desc}\n---\n{prompt(name, '$ARGUMENTS')}\n"
+
+
+def setup_command():
+    desc = json.dumps(SETUP_DESCRIPTION, ensure_ascii=False)
+    return f"---\ndescription: {desc}\n---\n{prompt(SETUP, '$ARGUMENTS')}\n"
 
 
 def global_links(names):
@@ -246,7 +258,22 @@ def prepare(repos, release, commits):
             entry.unlink()
             entry.write_text(f"---\n{header}\ndisable-model-invocation: true\n---\n{body}", encoding="utf-8")
         (release / "commands" / f"{name}.md").write_text(command(name), encoding="utf-8")
-    info = {"commits": commits, "skills": list(CATALOG), "auto": auto, "sha256": checksum(release)}
+    setup = REPO / "presets" / SETUP
+    if (setup.is_symlink() or junction(setup) or not (setup / "SKILL.md").is_file()
+            or any(p.is_symlink() or junction(p) for p in setup.rglob("*"))):
+        raise ValueError(f"Неожиданный формат SKILL.md: {SETUP}")
+    setup_dest = release / "manual" / SETUP
+    shutil.copytree(setup, setup_dest)
+    text = (setup_dest / "SKILL.md").read_text(encoding="utf-8")
+    header, sep, body = text.removeprefix("---\n").partition("\n---\n")
+    if (not text.startswith("---\n") or not sep or not body.strip()
+            or f"name: {SETUP}" not in header.splitlines()
+            or not re.search(r"(?m)^description: .+", header)
+            or "disable-model-invocation: true" not in header.splitlines()):
+        raise ValueError(f"Неожиданный формат SKILL.md: {SETUP}")
+    (release / "commands" / f"{SETUP}.md").write_text(setup_command(), encoding="utf-8")
+    info = {"commits": commits, "skills": list(CATALOG), "auto": auto, "setup": SETUP,
+            "sha256": checksum(release)}
     (release / "manifest.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     return info
 
@@ -254,7 +281,7 @@ def prepare(repos, release, commits):
 def install(repos, commits):
     old = installed()
     old_names = set(old.get("skills", MATT | DESIGN if old else {}))
-    check_links(sorted(old_names | CATALOG.keys()))
+    check_links(sorted(old_names | CATALOG.keys() | {SETUP}))
     STORE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=STORE) as work:
         work = Path(work)
@@ -283,15 +310,16 @@ def install(repos, commits):
             pointer = work / "current"
             pointer.symlink_to(release.name)
             pointer.replace(CURRENT)
-        for path, target in global_links(CATALOG):
+        for path, target in global_links([*CATALOG, SETUP]):
             path.parent.mkdir(parents=True, exist_ok=True)
             if not owned(path, target):
                 register(path, target)
-        for path, _ in global_links(sorted(old_names - CATALOG.keys())):
+        for path, _ in global_links(sorted(old_names - CATALOG.keys() - {SETUP})):
             if present(path):
                 unregister(path)
     print(f"Установлено: {len(CATALOG)}. Автоподбор: {len(info['auto'])} оригинальных скиллов"
-          " и проектная версия grill-with-docs в dev и web.")
+          f" в пресетах {', '.join(PRESETS)}.")
+    print("В проекте откройте чат OpenCode и введите /project-setup.")
     print("При необходимости обновите список в OpenCode командой /reload.")
 
 
@@ -473,7 +501,7 @@ def change(root, action, requested, auto):
         skipped = requested - auto - before
         print("Пропущены (ручной вызов у автора): " + ", ".join(sorted(skipped)))
         if INTERVIEW in skipped:
-            print("Проектная версия grill-with-docs входит в пресеты dev и web.")
+            print("grill-with-docs вызывается вручную: /grill-with-docs или через /project-setup.")
     status(root, auto)
 
 
@@ -498,8 +526,6 @@ def status(root, auto, detailed=False):
             for name, description in GROUPS[group].items():
                 if name in enabled:
                     state = color("● вкл.   ", 32)
-                elif name == INTERVIEW:
-                    state = color("◇ dev/web", 33)
                 elif name not in auto:
                     state = color("◇ вручную", 33)
                 else:
@@ -518,8 +544,8 @@ def status(root, auto, detailed=False):
 
 
 def doctor(root, info):
-    check_links(CATALOG)
-    for path, target in global_links(CATALOG):
+    check_links([*CATALOG, SETUP])
+    for path, target in global_links([*CATALOG, SETUP]):
         if not owned(path, target) or not path.exists():
             raise ValueError(f"Повреждена регистрация: {path}. Выполните oc-skills update.")
     if checksum(CURRENT.resolve()) != info["sha256"]:
@@ -533,7 +559,7 @@ def doctor(root, info):
             if (link.name not in available
                     or not owned(link, project_skill(link.name)) or not (link / "SKILL.md").is_file()):
                 raise ValueError(f"Неизвестный файл или повреждённая ссылка: {link}")
-    print(color(f"Исправны: {len(CATALOG)} скиллов, {len(CATALOG)} команд и файлы набора.", 32))
+    print(color(f"Исправны: {len(CATALOG) + 1} скиллов, {len(CATALOG) + 1} команд и файлы набора.", 32))
     for repo, commit in info["commits"].items():
         print(f"  {repo:<39} {commit[:12]}")
     status(root, set(info["auto"]))
@@ -543,8 +569,8 @@ HELP = """Управление скиллами OpenCode
 
   oc-skills list                     Все скиллы и описания
   oc-skills status                   Что подключено к текущему проекту
-  oc-skills presets                  Состав пресетов core, dev, web
-  oc-skills preset dev               Заменить локальный набор пресетом dev
+  oc-skills presets                  Состав пресетов mini, cli, app, web, web-large
+  oc-skills preset web               Заменить локальный набор пресетом web
   oc-skills enable design            Подключить набор для дизайна
   oc-skills enable matt              Подключить скиллы Мэтта с автовызовом
   oc-skills enable tdd code-review   Подключить отдельные скиллы
@@ -557,16 +583,17 @@ HELP = """Управление скиллами OpenCode
   oc-skills import profile.json      Подключить скиллы из списка
   oc-skills doctor                   Проверить файлы и ссылки
 
+В OpenCode откройте корень проекта и введите /project-setup: скилл проведёт
+интервью grill-with-docs, запишет решения в GLOSSARY.md и ADR и включит
+подходящий пресет. Пресеты: mini, cli, app, web, web-large.
 Наборы: matt, design, custom, all. Можно перечислить несколько через пробел.
 Пресет заменяет локальные подключения oc-skills, включая свои скиллы.
-В dev и web доступен автоподбор проектной версии grill-with-docs.
 По умолчанию используется корень Git или текущая папка. Явное указание:
   oc-skills --project ~/Work/site enable design
 Настройки действуют и во вложенных папках. В OpenCode можно всегда
 вызвать /имя-скилла с текстом задачи. Пример: /tdd Добавь тест формы.
 Для первичной настройки трекера и документации: /setup-matt-pocock-skills
 """
-
 
 def main():
     parser = argparse.ArgumentParser(usage="oc-skills [--project ПУТЬ] КОМАНДА [СКИЛЛЫ…]",

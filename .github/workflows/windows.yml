@@ -71,7 +71,7 @@ jobs:
           $cli = (Get-ChildItem $dir -Recurse -Filter opencode.exe | Select-Object -First 1).FullName
           $env:OPENCODE_DISABLE_AUTOUPDATE = 'true'
           $location = "x-opencode-directory:$env:OC_PROJECT"
-          $expected = @('code-review','codebase-design','diagnosing-bugs','frontend-design','grill-with-docs','prototype','tdd','web-design-guidelines')
+          $expected = @('code-review','codebase-design','diagnosing-bugs','frontend-design','prototype','tdd','ui-ux-pro-max','web-design-guidelines')
           # The API returns an empty list until the location has finished loading.
           for ($i = 0; $i -lt 15; $i++) {
             $skills = (& $cli api GET /api/skill --header $location | ConvertFrom-Json).data
@@ -80,10 +80,11 @@ jobs:
           }
           $actual = @($skills | Where-Object { $_.path -like '*oc-skills*' -and $_.autoinvoke -ne $false } | ForEach-Object id)
           if (Compare-Object $expected $actual) { throw "Unexpected project skills: $actual" }
-          foreach ($id in 'grilling','domain-modeling','implement') {
+          foreach ($id in 'grilling','domain-modeling','implement','project-setup') {
             if (!($skills | Where-Object { $_.id -eq $id -and $_.autoinvoke -eq $false })) {
               throw "Missing manual skill: $id"
             }
           }
           $commands = (& $cli api GET /api/command --header $location | ConvertFrom-Json).data
           if ($commands.name -notcontains 'tdd') { throw 'Missing /tdd command' }
+          if ($commands.name -notcontains 'project-setup') { throw 'Missing /project-setup command' }

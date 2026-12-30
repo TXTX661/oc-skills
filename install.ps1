@@ -1,4 +1,4 @@
-param([switch]$Quick, [switch]$ChooseProject)
+param([switch]$Quick)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -58,7 +58,7 @@ if ($Quick) {
     $runtime = Get-EmbeddedPython
     $python = Join-Path $base "$runtime\python.exe"
     $invocation = "`"%~dp0..\$runtime\python.exe`""
-    $files = @('oc_skills.py', 'sources.lock.json', 'presets\grill-with-docs\SKILL.md')
+    $files = @('oc_skills.py', 'sources.lock.json', 'presets\grill-with-docs\SKILL.md', 'presets\project-setup\SKILL.md')
     foreach ($file in $files) {
         if (!(Test-Path -LiteralPath (Join-Path $repo $file) -PathType Leaf)) {
             throw 'Extract the entire oc-skills ZIP before running install.cmd.'
@@ -107,27 +107,6 @@ if (($userPath -split ';') -notcontains $bin) {
     [Environment]::SetEnvironmentVariable('Path', "$bin;$userPath".TrimEnd(';'), 'User')
 }
 if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }
-Write-Host 'Installed. Open your project in OpenCode Desktop. Try /tdd in chat.'
+Write-Host 'Installed. Open your project in OpenCode Desktop.'
+Write-Host 'In the project chat, type /project-setup to pick a preset.'
 Write-Host 'In a new terminal, run: oc-skills presets'
-
-if ($ChooseProject) {
-    Write-Host 'Optional: enable automatic skill selection for a project.'
-    Write-Host '1 - core (2 skills)   2 - dev (5 skills)   3 - web (8 skills)'
-    Write-Host 'This replaces local oc-skills selections. Dev and web can write project docs.'
-    $choice = Read-Host 'Choose 1, 2 or 3, or press Enter to skip'
-    if ($choice -in @('1', '2', '3')) {
-        $preset = @('core', 'dev', 'web')[([int]$choice - 1)]
-        Add-Type -AssemblyName System.Windows.Forms
-        $picker = New-Object System.Windows.Forms.FolderBrowserDialog
-        $picker.Description = "Select the project root for the $preset preset"
-        $picker.ShowNewFolderButton = $false
-        try {
-            if ($picker.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-                & $python @flags $script --project $picker.SelectedPath preset $preset
-                if ($LASTEXITCODE -ne 0) { throw 'Installed, but could not apply the preset.' }
-            }
-        } finally {
-            $picker.Dispose()
-        }
-    }
-}
